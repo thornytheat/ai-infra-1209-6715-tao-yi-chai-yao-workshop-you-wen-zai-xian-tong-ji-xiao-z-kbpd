@@ -109,7 +109,9 @@ class TestEndToEnd(unittest.TestCase):
         self.assertTrue(export_path.is_file())
 
     def test_policy_publish_rollback_invalidates_three_modules(self) -> None:
-        engine = CeramicStudioRankEngine(db_path=self.db_path)
+        engine = CeramicStudioRankEngine(
+            db_path=self.db_path, enable_stage_cache=True
+        )
         sessions = json.loads((ROOT / "sample_data" / "visitor_sessions.json").read_text("utf-8"))
         studios = json.loads((ROOT / "sample_data" / "woodkiln_studios.json").read_text("utf-8"))
 
@@ -207,6 +209,63 @@ class TestEndToEnd(unittest.TestCase):
             )
             self.assertEqual(st_rb, 200)
             self.assertEqual(rb_out["snapshot"]["version"], 1)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
+
+    def test_http_rank_idempotent_retry_returns_same_slate(self) -> None:
+        httpd, engine = create_server(host="127.0.0.1", port=0, db_path=self.db_path)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            sessions = json.loads((ROOT / "sample_data" / "visitor_sessions.json").read_text("utf-8"))
+            studios = json.loads((ROOT / "sample_data" / "woodkiln_studios.json").read_text("utf-8"))
+            payload = {
+                "session": sessions[0],
+                "studios": studios,
+                "idempotency_key": "HTTP-IDEM-1",
+            }
+            st1, r1 = _http_json(f"{base}/api/pottery/rank", method="POST", payload=payload)
+            st2, r2 = _http_json(f"{base}/api/pottery/rank", method="POST", payload=payload)
+            self.assertEqual(st1, 200)
+            self.assertEqual(st2, 200)
+            self.assertEqual(r1["slate_id"], r2["slate_id"])
+            self.assertFalse(r1["replayed"])
+            self.assertTrue(r2["replayed"])
+            # Only one archived slate despite two POSTs.
+            logs = engine.rank_log.list_slates(limit=50)[0]
+            self.assertEqual(len(logs), 1)
+
+            # Same key with a different payload is a 409 conflict.
+            conflict = dict(payload)
+            conflict["session"] = sessions[1]
+            stc, rc = _http_json(f"{base}/api/pottery/rank", method="POST", payload=conflict)
+            self.assertEqual(stc, 409)
+            self.assertEqual(rc["error_code"], "IDEMPOTENCY_KEY_CONFLICT")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
+
+    def test_http_rank_rejects_invalid_chunk_size(self) -> None:
+        httpd, _ = create_server(host="127.0.0.1", port=0, db_path=self.db_path)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            sessions = json.loads((ROOT / "sample_data" / "visitor_sessions.json").read_text("utf-8"))
+            studios = json.loads((ROOT / "sample_data" / "woodkiln_studios.json").read_text("utf-8"))
+            st, body = _http_json(
+                f"{base}/api/pottery/rank",
+                method="POST",
+                payload={"session": sessions[0], "studios": studios, "chunk_size": 0},
+            )
+            self.assertEqual(st, 400)
+            self.assertEqual(body["error_code"], "INVALID_CHUNK_SIZE")
         finally:
             httpd.shutdown()
             httpd.server_close()

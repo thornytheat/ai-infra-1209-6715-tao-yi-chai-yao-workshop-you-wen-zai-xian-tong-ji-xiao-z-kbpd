@@ -94,14 +94,27 @@ class FiringWinRerankService:
             self._active_config_hash = policy.config_hash
 
         ref_iso = reference_utc.isoformat() if reference_utc is not None else "session_start"
-        cache_key = canonical_config_hash(
-            {
-                "config_hash": policy.config_hash,
-                "session": session.to_dict(),
-                "reference_utc": ref_iso,
-                "slots": [s.to_dict() for s in mixed_slots],
-            }
-        )
+        if use_cache:
+            # Include every policy hyperparameter in the key. Two epochs can legitimately
+            # share a config_hash lineage (rollback / pinned retry) while differing in
+            # half-life or boost weight, so hashing the full spec prevents key collisions.
+            cache_key = canonical_config_hash(
+                {
+                    "config_hash": policy.config_hash,
+                    "policy": {
+                        "urgency_half_life_hours": policy.urgency_half_life_hours,
+                        "imminent_boost_weight": policy.imminent_boost_weight,
+                        "preheat_horizon_hours": policy.preheat_horizon_hours,
+                        "craft_tie_guard_margin": policy.craft_tie_guard_margin,
+                        "policy_version": policy.policy_version,
+                    },
+                    "session": session.to_dict(),
+                    "reference_utc": ref_iso,
+                    "slots": [s.to_dict() for s in mixed_slots],
+                }
+            )
+        else:
+            cache_key = None
         if use_cache:
             with self._lock:
                 cached = self._cache.get(cache_key)

@@ -15,6 +15,15 @@ class RankLogError(ValueError):
         self.message = message
 
 
+class RankLedgerError(ValueError):
+    """Raised when the two-phase ranking ledger detects an invalid or conflicting attempt."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 @dataclass(frozen=True)
 class SlateArchiveEntry:
     """Persisted ceramic studio final slate bound to policy_version and config_hash."""
@@ -62,4 +71,51 @@ class AuditExportSummary:
             "record_count": self.record_count,
             "config_hash_filter": self.config_hash_filter,
             "exported_at_utc": self.exported_at_utc,
+        }
+
+
+# Two-phase ledger lifecycle states.
+LEDGER_PENDING = "PENDING"
+LEDGER_POSTED = "POSTED"
+LEDGER_WITHHOLD_STALE = "WITHHOLD_STALE_POLICY"
+LEDGER_SUPERSEDED_RETRY = "SUPERSEDED_RETRY"
+LEDGER_REJECTED = "REJECTED"
+
+
+@dataclass(frozen=True)
+class RankingAttemptRecord:
+    """One idempotent ranking attempt tracked through the two-phase posting ledger."""
+
+    idempotency_key: str
+    session_id: str
+    visitor_id: str
+    request_fingerprint: str
+    attempt_policy_version: int
+    attempt_config_hash: str
+    active_policy_version: int
+    active_config_hash: str
+    status: str
+    is_imminent: bool
+    slate_id: str | None
+    result_json: str | None
+    detail_code: str | None
+    created_at_utc: str
+    updated_at_utc: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "idempotency_key": self.idempotency_key,
+            "session_id": self.session_id,
+            "visitor_id": self.visitor_id,
+            "request_fingerprint": self.request_fingerprint,
+            "attempt_policy_version": self.attempt_policy_version,
+            "attempt_config_hash": self.attempt_config_hash,
+            "active_policy_version": self.active_policy_version,
+            "active_config_hash": self.active_config_hash,
+            "status": self.status,
+            "is_imminent": self.is_imminent,
+            "slate_id": self.slate_id,
+            "detail_code": self.detail_code,
+            "created_at_utc": self.created_at_utc,
+            "updated_at_utc": self.updated_at_utc,
         }

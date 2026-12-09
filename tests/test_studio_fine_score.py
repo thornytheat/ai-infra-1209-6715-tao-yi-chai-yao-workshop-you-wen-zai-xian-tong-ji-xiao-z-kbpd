@@ -205,6 +205,80 @@ class TestStudioFineScore(unittest.TestCase):
         self.assertFalse(r3.cache_hit)
         self.assertEqual(r3.config_hash, "hash-v2")
 
+    def test_chunked_scoring_matches_whole_batch_across_order_and_masks(self) -> None:
+        import random
+
+        cands = [
+            _studio(
+                f"C{i:02d}",
+                craft=("wood_firing", "celadon_glaze", "hand_building")[i % 3],
+                yield_rate=0.70 + 0.003 * i,
+                temp_stab=0.72 + 0.002 * i,
+                rating=4.0 + 0.01 * i,
+            )
+            for i in range(24)
+        ]
+        sess = _session()
+        whole = self.svc.score_batch(sess, cands, self.policy, use_cache=False)
+        whole_by_id = {s.candidate.studio_id: s for s in whole.scored}
+        whole_order = [s.candidate.studio_id for s in whole.scored]
+
+        def expect_identical(res: object, label: str) -> None:
+            by_id = {s.candidate.studio_id: s for s in res.scored}
+            self.assertEqual(
+                [s.candidate.studio_id for s in res.scored], whole_order, label
+            )
+            for sid, ws in whole_by_id.items():
+                rs = by_id[sid]
+                self.assertAlmostEqual(
+                    rs.calibrated_score, ws.calibrated_score, delta=1e-12, msg=label
+                )
+                self.assertEqual(
+                    rs.batch_softmax_prob, ws.batch_softmax_prob, msg=label
+                )
+            self.assertEqual(res.batch_prob_sum, whole.batch_prob_sum, msg=label)
+
+        # Every chunk boundary must reproduce the whole-batch result.
+        for chunk_size in (1, 2, 5, 11, 100):
+            expect_identical(
+                self.svc.score_in_chunks(
+                    sess, cands, self.policy, chunk_size, use_cache=False
+                ),
+                f"chunk-{chunk_size}",
+            )
+
+        # Shuffled candidate order produces identical scores and ranks.
+        shuffled = list(cands)
+        random.Random(11).shuffle(shuffled)
+        expect_identical(
+            self.svc.score_in_chunks(
+                sess, shuffled, self.policy, 4, use_cache=False
+            ),
+            "shuffled",
+        )
+
+        # Gap-filled padded batch with an invalid mask ignores filler slots.
+        padded: list[object] = []
+        mask: list[bool] = []
+        for cand in cands:
+            padded.append(cand)
+            mask.append(True)
+            filler = _studio(f"FILL-{len(padded)}", yield_rate=0.05, rating=1.0)
+            padded.append(filler)
+            mask.append(False)
+        expect_identical(
+            self.svc.score_in_chunks(
+                sess, padded, self.policy, 6, valid_mask=mask, use_cache=False
+            ),
+            "gap-filled",
+        )
+
+    def test_invalid_chunk_size_raises(self) -> None:
+        with self.assertRaises(FineScoreError):
+            self.svc.score_in_chunks(
+                _session(), [_studio("S1")], self.policy, chunk_size=0
+            )
+
     def test_invalid_temperature_and_mask_mismatch_raise_fine_score_error(self) -> None:
         with self.assertRaises(FineScoreError):
             shifted_softmax([1.0, 2.0], temperature=0.0)

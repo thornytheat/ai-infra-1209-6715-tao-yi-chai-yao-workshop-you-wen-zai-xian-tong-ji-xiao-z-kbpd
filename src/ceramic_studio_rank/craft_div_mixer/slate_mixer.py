@@ -143,17 +143,29 @@ def mix_craft_diverse_slate(
     selected: list[MixedStudioSlot] = []
     chosen_crafts: list[str] = []
     chosen_glazes: list[str] = []
+    # Incremental bounded-window frequency counters avoid re-scanning the recent window
+    # (and rebuilding generator objects) for every candidate on every pick.
+    window = policy.sliding_window_size
+    recent_craft_counts: dict[str, int] = {}
+    recent_glaze_counts: dict[str, int] = {}
+    pool_craft_counts: dict[str, int] = {}
+    for item in pool:
+        pool_craft_counts[item.candidate.primary_craft] = (
+            pool_craft_counts.get(item.candidate.primary_craft, 0) + 1
+        )
 
     slots_to_pick = min(target_slots, len(pool))
+    # Hoist policy scalars and bound methods out of the hot inner scan so the O(n * k)
+    # loop does not re-resolve the same attributes/dict lookups for every candidate.
+    hard_no_adjacent = policy.enforce_hard_no_adjacent_same_craft
+    craft_penalty_w = policy.same_craft_penalty
+    glaze_penalty_w = policy.same_glaze_penalty
+    quota_boost_w = policy.quota_boost_weight
     for rank_idx in range(1, slots_to_pick + 1):
         prev_craft = chosen_crafts[-1] if chosen_crafts else None
-        recent_crafts = chosen_crafts[-policy.sliding_window_size :]
-        recent_glazes = chosen_glazes[-policy.sliding_window_size :]
 
-        has_non_adjacent_craft = (
-            prev_craft is not None
-            and any(item.candidate.primary_craft != prev_craft for item in pool)
-        )
+        # A different craft remains available in the pool iff it holds 2+ distinct crafts.
+        has_non_adjacent_craft = prev_craft is not None and len(pool_craft_counts) > 1
 
         best_idx = 0
         best_score = -1e18
@@ -162,25 +174,23 @@ def mix_craft_diverse_slate(
         best_reason = "PRIMARY_TOP"
 
         top_base_id = pool[0].candidate.studio_id
+        top_base_craft = pool[0].candidate.primary_craft
+        recent_craft_get = recent_craft_counts.get
+        recent_glaze_get = recent_glaze_counts.get
+        quota_get = remaining_quota.get
         for idx, cand_scored in enumerate(pool):
-            craft = cand_scored.candidate.primary_craft
-            glaze = cand_scored.candidate.glaze_family
+            cand = cand_scored.candidate
+            craft = cand.primary_craft
+            glaze = cand.glaze_family
 
-            if (
-                policy.enforce_hard_no_adjacent_same_craft
-                and has_non_adjacent_craft
-                and craft == prev_craft
-            ):
+            if hard_no_adjacent and has_non_adjacent_craft and craft == prev_craft:
                 continue
 
-            craft_repeats = sum(1 for c in recent_crafts if c == craft)
-            glaze_repeats = sum(1 for g in recent_glazes if g == glaze)
-            penalty = (
-                craft_repeats * policy.same_craft_penalty
-                + glaze_repeats * policy.same_glaze_penalty
-            )
-            quota_need = remaining_quota.get(craft, 0)
-            bonus = policy.quota_boost_weight if quota_need > 0 else 0.0
+            craft_repeats = recent_craft_get(craft, 0)
+            glaze_repeats = recent_glaze_get(glaze, 0)
+            penalty = craft_repeats * craft_penalty_w + glaze_repeats * glaze_penalty_w
+            quota_need = quota_get(craft, 0)
+            bonus = quota_boost_w if quota_need > 0 else 0.0
             adjusted = cand_scored.calibrated_score - penalty + bonus
 
             if (adjusted, -idx) > (best_score, -best_idx) or best_score < -1e17:
@@ -188,9 +198,10 @@ def mix_craft_diverse_slate(
                 best_idx = idx
                 best_penalty = penalty
                 best_bonus = bonus
-                if prev_craft is not None and cand_scored.candidate.studio_id != top_base_id and pool[0].candidate.primary_craft == prev_craft:
+                cand_id = cand.studio_id
+                if prev_craft is not None and cand_id != top_base_id and top_base_craft == prev_craft:
                     best_reason = "NO_ADJACENT_CRAFT_SWAP"
-                elif quota_need > 0 and cand_scored.candidate.studio_id != top_base_id:
+                elif quota_need > 0 and cand_id != top_base_id:
                     best_reason = "QUOTA_BALANCE_PROMOTED"
                 elif prev_craft is not None and craft == prev_craft:
                     best_reason = "RELAXED_POOL_EXHAUSTED"
@@ -199,10 +210,28 @@ def mix_craft_diverse_slate(
 
         chosen = pool.pop(best_idx)
         craft = chosen.candidate.primary_craft
+        glaze_family = chosen.candidate.glaze_family
+        # Maintain the remaining-pool distinct-craft counter incrementally.
+        pool_craft_counts[craft] -= 1
+        if pool_craft_counts[craft] == 0:
+            del pool_craft_counts[craft]
         if remaining_quota.get(craft, 0) > 0:
             remaining_quota[craft] -= 1
+
+        # Slide the bounded window: evict the entry that falls out before adding the new one.
+        if len(chosen_crafts) >= window:
+            old_craft = chosen_crafts[-window]
+            old_glaze = chosen_glazes[-window]
+            recent_craft_counts[old_craft] -= 1
+            if recent_craft_counts[old_craft] == 0:
+                del recent_craft_counts[old_craft]
+            recent_glaze_counts[old_glaze] -= 1
+            if recent_glaze_counts[old_glaze] == 0:
+                del recent_glaze_counts[old_glaze]
+        recent_craft_counts[craft] = recent_craft_counts.get(craft, 0) + 1
+        recent_glaze_counts[glaze_family] = recent_glaze_counts.get(glaze_family, 0) + 1
         chosen_crafts.append(craft)
-        chosen_glazes.append(chosen.candidate.glaze_family)
+        chosen_glazes.append(glaze_family)
         selected.append(
             MixedStudioSlot(
                 rank_pos=rank_idx,

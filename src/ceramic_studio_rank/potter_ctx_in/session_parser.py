@@ -179,6 +179,18 @@ def parse_studio_candidates(
     accepted: list[StudioSessionCandidate] = []
     rejected: list[RejectedCandidateRecord] = []
     seen_ids: set[str] = set()
+    # Replay batches frequently repeat identical unseal windows; memoize the expensive
+    # ISO parse + UTC conversion per call. Scoped locally so no state leaks across requests.
+    ts_cache: dict[str, datetime] = {}
+
+    def _cached_utc(raw_ts: Any, field: str) -> datetime:
+        key = raw_ts if isinstance(raw_ts, str) else None
+        if key is not None and key in ts_cache:
+            return ts_cache[key]
+        parsed_ts = parse_utc_timestamp(raw_ts, field)
+        if key is not None:
+            ts_cache[key] = parsed_ts
+        return parsed_ts
 
     for idx, item in enumerate(raw_studios):
         if not isinstance(item, dict):
@@ -248,10 +260,10 @@ def parse_studio_candidates(
             rating = _parse_bounded_float(
                 item.get("studio_rating"), "studio_rating", 0.0, 5.0
             )
-            unseal_start = parse_utc_timestamp(
+            unseal_start = _cached_utc(
                 item.get("unseal_start_utc"), "unseal_start_utc"
             )
-            unseal_end = parse_utc_timestamp(
+            unseal_end = _cached_utc(
                 item.get("unseal_end_utc"), "unseal_end_utc"
             )
             if unseal_start >= unseal_end:

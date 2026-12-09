@@ -247,10 +247,57 @@ class PotteryWalStore:
                 );
                 """
             )
+            # Idempotency column added after the initial snapshot; migrate pre-existing
+            # databases in place so a unique retry key can be enforced per slate.
+            slate_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(pottery_rank_slates);").fetchall()
+            }
+            if "idempotency_key" not in slate_cols:
+                conn.execute(
+                    "ALTER TABLE pottery_rank_slates ADD COLUMN idempotency_key TEXT;"
+                )
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_pottery_rank_slates_idem
+                ON pottery_rank_slates (idempotency_key)
+                WHERE idempotency_key IS NOT NULL;
+                """
+            )
             conn.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_pottery_rank_slates_hash
                 ON pottery_rank_slates (config_hash, created_at_utc DESC);
+                """
+            )
+            # Two-phase ranking ledger: every ranking attempt is registered before the
+            # expensive pipeline runs and only committed (posted) after the policy fence
+            # passes, so retries never double-post and withdrawn policies never post.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ranking_attempt_ledger (
+                    idempotency_key TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    visitor_id TEXT NOT NULL,
+                    request_fingerprint TEXT NOT NULL,
+                    attempt_policy_version INTEGER NOT NULL,
+                    attempt_config_hash TEXT NOT NULL,
+                    active_policy_version INTEGER NOT NULL,
+                    active_config_hash TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    is_imminent INTEGER NOT NULL DEFAULT 0,
+                    slate_id TEXT,
+                    result_json TEXT,
+                    detail_code TEXT,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_ranking_ledger_status
+                ON ranking_attempt_ledger (status, updated_at_utc DESC);
                 """
             )
 

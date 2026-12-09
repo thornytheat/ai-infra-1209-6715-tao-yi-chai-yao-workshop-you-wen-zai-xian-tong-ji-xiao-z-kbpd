@@ -23,6 +23,7 @@
    - Helmholtz 自由能：$F(x) = -T \cdot \text{LogSumExp}(z / T)$；当 $F(x) > \tau_{\text{OOD}}$ 或 $\max |z_{\text{norm}}| > z_{\max}$ 时触发 `OOD_ENERGY_REJECTED`。
 3. **批不变性误差容限**：
    - 对于给定基线及有效掩码 `valid_mask`，单条推理与任意填充批次对应有效槽位的 `calibrated_score` 与 `helmholtz_free_energy` 绝对误差 `< 1e-9`。
+   - 分批（`score_in_chunks`）、候选乱序与补空位（无效掩码槽）场景下，先在全队列上冻结唯一 Welford 基线，再对全部入选候选执行一次全局 softmax，因此任意分块边界下每个候选的 `calibrated_score`、`batch_softmax_prob` 与最终顺位与整批一次推理逐位一致。
 4. **Hamilton 最大余额配额**：
    - 精确配额 $q_c = \frac{w_c}{\sum_k w_k} \cdot S$，取整 $f_c = \lfloor q_c \rfloor$ 后按小数余项 $q_c - f_c$ 降序分配剩余槽位，满足 $\sum_c a_c = S$。
 5. **开窑倒计时指数衰减加权**：
@@ -37,5 +38,22 @@
 | `OOD_ENERGY_REJECTED` | Helmholtz 自由能超过阈值或特征严重偏离 | 从精排池剔除并记入 `ood_rejected` |
 | `EMPTY_CANDIDATE_POOL` / `ALL_WINDOWS_CLOSED` | 候选池为空或全部开窑窗已关闭/不重叠 | 安全返回空终排单与状态码，无除零异常 |
 | `STALE_POLICY_VERSION` | 策略发布/回滚携带过期版本号 | 事务回滚并返回 HTTP 409 |
+| `WITHHOLD_STALE_POLICY` | 排单计算期间生效策略被切换/回滚，提交前围栏校验发现配置哈希已变且无临期窗口 | 两阶段台账扣留该待入账结果，不生成终排单；同一幂等键重试保持扣留 |
+| `IDEMPOTENCY_KEY_CONFLICT` | 同一幂等键被用于不同的请求载荷（请求指纹不一致） | 拒绝请求并返回 HTTP 409，不产生排单 |
+| `INVALID_CHUNK_SIZE` | 分批大小不是正整数 | 拒绝请求并返回 HTTP 400 |
 | `STAGE_GRAPH_CYCLE` | 策略阶段依赖存在有向环 | 拒绝发布并返回环节点集合 |
 | `DB_PATH_NOT_WRITABLE` / `EXPORT_WRITE_FAILED` | 持久化路径不可写或父路径为普通文件 | 清理临时文件并抛结构化持久化异常 |
+
+## 4. 两阶段幂等排单台账
+
+| 状态 | 含义 | 终排单 |
+|---|---|---|
+| `PENDING` | 已登记尝试，管线计算中（含回执丢失后的在途态） | 无 |
+| `POSTED` | 围栏通过并完成入账，结果可重放 | 恰好一条 |
+| `WITHHOLD_STALE_POLICY` | 策略已撤且无临期窗口，待入账结果被扣留 | 无 |
+| `REJECTED` | 空候选池或全部开窑窗关闭的合法非出单结果 | 无 |
+
+- 排单请求先以 `idempotency_key` 登记 `PENDING`，再在锁定的策略快照下计算；提交前比对当前生效 `config_hash`，撤下规则算出的结果在非临期时一律扣留，不入账、不出单。
+- 临期开窑（`IMMINENT_UNSEAL`）窗口豁免策略围栏：即使策略已切换，仍在窗口关闭前完成出单，并在归档元数据中记录 `fence_overridden_imminent`。
+- 回执丢失后携带同一幂等键重试：`POSTED` 直接重放已存终排单，不重复排单；键对应不同请求指纹时返回 `IDEMPOTENCY_KEY_CONFLICT`。
+- 终排单表对 `idempotency_key` 建唯一索引，归档采用确定性 slate id，并发重试依赖索引冲突收敛为同一条记录。

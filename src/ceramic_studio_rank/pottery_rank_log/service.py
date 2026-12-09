@@ -12,6 +12,7 @@ from ceramic_studio_rank.pottery_rank_log.contracts import (
     AuditExportSummary,
     SlateArchiveEntry,
 )
+from ceramic_studio_rank.pottery_rank_log.ranking_ledger import RankingAttemptLedger
 from ceramic_studio_rank.pottery_rank_log.slate_archiver import SlateArchiveRepository
 from ceramic_studio_rank.studio_pol_vault.contracts import StudioPolicySnapshot
 
@@ -22,6 +23,7 @@ class PotteryRankLogService:
     def __init__(self, wal_store: PotteryWalStore) -> None:
         self.wal_store = wal_store
         self._repo = SlateArchiveRepository(wal_store)
+        self.ledger = RankingAttemptLedger(wal_store)
         self._lock = threading.RLock()
         self._summary_cache: dict[str, list[SlateArchiveEntry]] = {}
         self._active_config_hash: str | None = None
@@ -57,6 +59,7 @@ class PotteryRankLogService:
         rerank_result: FiringWindowRerankResult,
         rejected_summary: dict[str, int] | None = None,
         extra_metadata: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> SlateArchiveEntry:
         """Persist a new studio ranking slate and invalidate stale read cache."""
         entry = self._repo.archive_slate(
@@ -66,6 +69,7 @@ class PotteryRankLogService:
             rerank_result=rerank_result,
             rejected_summary=rejected_summary or {},
             extra_metadata=extra_metadata,
+            idempotency_key=idempotency_key,
         )
         with self._lock:
             self._summary_cache.clear()

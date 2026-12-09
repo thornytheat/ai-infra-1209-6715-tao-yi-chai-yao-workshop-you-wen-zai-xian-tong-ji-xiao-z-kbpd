@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,12 @@ def _build_slate_id(
     seed = f"{session_id}|{visitor_id}|{config_hash}|{created_at_utc}|{sequence_salt}"
     digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
     return f"SLT-{digest}"
+
+
+def _build_idempotent_slate_id(idempotency_key: str) -> str:
+    """Deterministic slate id so a retried key always resolves to the same slate."""
+    digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:12]
+    return f"SLT-IDEM-{digest}"
 
 
 def _row_to_entry(row: Any) -> SlateArchiveEntry:
@@ -70,8 +77,14 @@ class SlateArchiveRepository:
         rerank_result: FiringWindowRerankResult,
         rejected_summary: dict[str, int],
         extra_metadata: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> SlateArchiveEntry:
-        """Persist a ranking decision slate bound to policy_version and config_hash."""
+        """Persist a ranking decision slate bound to policy_version and config_hash.
+
+        When ``idempotency_key`` is supplied the slate uses a deterministic id and the
+        unique ledger index turns a duplicate insert into the existing archived record,
+        so a retried acknowledgement never produces a second slate.
+        """
         if rerank_result.config_hash != policy.config_hash:
             raise RankLogError(
                 "CONFIG_HASH_MISMATCH",
@@ -87,38 +100,65 @@ class SlateArchiveRepository:
             "rejected_summary": dict(rejected_summary),
             "rerank": rerank_result.to_dict(),
             "metadata": dict(extra_metadata or {}),
+            "idempotency_key": idempotency_key,
         }
 
         with self.wal_store.immediate_transaction() as conn:
-            count_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM pottery_rank_slates;"
-            ).fetchone()
-            seq = int(count_row["cnt"]) + 1 if count_row else 1
-            slate_id = _build_slate_id(
-                session_id=session_id,
-                visitor_id=visitor_id,
-                config_hash=policy.config_hash,
-                created_at_utc=now_iso,
-                sequence_salt=seq,
-            )
-            conn.execute(
-                """
-                INSERT INTO pottery_rank_slates (
-                    slate_id, session_id, visitor_id, policy_version,
-                    config_hash, status_code, slate_json, created_at_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-                """,
-                (
-                    slate_id,
-                    session_id,
-                    visitor_id,
-                    policy.version,
-                    policy.config_hash,
-                    rerank_result.status_code,
-                    json.dumps(body, sort_keys=True, ensure_ascii=False),
-                    now_iso,
-                ),
-            )
+            if idempotency_key is not None:
+                existing = conn.execute(
+                    "SELECT * FROM pottery_rank_slates WHERE idempotency_key = ?;",
+                    (idempotency_key,),
+                ).fetchone()
+                if existing is not None:
+                    return _row_to_entry(existing)
+                slate_id = _build_idempotent_slate_id(idempotency_key)
+            else:
+                count_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM pottery_rank_slates;"
+                ).fetchone()
+                seq = int(count_row["cnt"]) + 1 if count_row else 1
+                slate_id = _build_slate_id(
+                    session_id=session_id,
+                    visitor_id=visitor_id,
+                    config_hash=policy.config_hash,
+                    created_at_utc=now_iso,
+                    sequence_salt=seq,
+                )
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO pottery_rank_slates (
+                        slate_id, session_id, visitor_id, policy_version,
+                        config_hash, status_code, slate_json, created_at_utc, idempotency_key
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    """,
+                    (
+                        slate_id,
+                        session_id,
+                        visitor_id,
+                        policy.version,
+                        policy.config_hash,
+                        rerank_result.status_code,
+                        json.dumps(body, sort_keys=True, ensure_ascii=False),
+                        now_iso,
+                        idempotency_key,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                # Concurrent retry raced on the unique idempotency index: return the
+                # already-archived slate rather than inserting a duplicate.
+                if idempotency_key is None:
+                    raise
+                existing = conn.execute(
+                    "SELECT * FROM pottery_rank_slates WHERE idempotency_key = ?;",
+                    (idempotency_key,),
+                ).fetchone()
+                if existing is not None:
+                    return _row_to_entry(existing)
+                raise RankLogError(
+                    "SLATE_ARCHIVE_CONFLICT",
+                    f"Failed to persist idempotent slate: {exc}",
+                ) from exc
             row = conn.execute(
                 "SELECT * FROM pottery_rank_slates WHERE slate_id = ?;", (slate_id,)
             ).fetchone()

@@ -24,7 +24,7 @@ from ceramic_studio_rank.craft_div_mixer import CraftDiversityError
 from ceramic_studio_rank.firing_win_rerank import FiringWindowError
 from ceramic_studio_rank.glaze_welford import WelfordNormalizationError
 from ceramic_studio_rank.potter_ctx_in import PotterContextError
-from ceramic_studio_rank.pottery_rank_log import RankLogError
+from ceramic_studio_rank.pottery_rank_log import RankLedgerError, RankLogError
 from ceramic_studio_rank.studio_fine_score import FineScoreError
 from ceramic_studio_rank.studio_pol_vault import PolicyVaultError
 
@@ -160,11 +160,26 @@ def create_request_handler(engine: CeramicStudioRankEngine) -> type[BaseHTTPRequ
                         )
                     ref_utc = _parse_iso_optional(body.get("reference_utc"))
                     persist_log = bool(body.get("persist_log", True))
+                    idem_key = body.get("idempotency_key")
+                    if idem_key is not None and not isinstance(idem_key, str):
+                        raise PotterContextError(
+                            "INVALID_IDEMPOTENCY_KEY", "idempotency_key must be a string"
+                        )
+                    chunk_raw = body.get("chunk_size")
+                    chunk_size = None
+                    if chunk_raw is not None:
+                        if isinstance(chunk_raw, bool) or not isinstance(chunk_raw, int) or chunk_raw < 1:
+                            raise PotterContextError(
+                                "INVALID_CHUNK_SIZE", "chunk_size must be a positive integer"
+                            )
+                        chunk_size = chunk_raw
                     result = engine.rank_session(
                         session_payload=body["session"],
                         studios_payload=body["studios"],
                         reference_utc=ref_utc,
                         persist_log=persist_log,
+                        idempotency_key=idem_key,
+                        chunk_size=chunk_size,
                     )
                     self._send_json(HTTPStatus.OK, result)
                     return
@@ -231,6 +246,13 @@ def create_request_handler(engine: CeramicStudioRankEngine) -> type[BaseHTTPRequ
                         "actual_version": exc.actual_version,
                     },
                 )
+            except RankLedgerError as exc:
+                status = (
+                    HTTPStatus.CONFLICT
+                    if exc.code == "IDEMPOTENCY_KEY_CONFLICT"
+                    else HTTPStatus.BAD_REQUEST
+                )
+                self._send_json(status, {"error_code": exc.code, "message": exc.message})
             except (
                 PotterContextError,
                 WelfordNormalizationError,
@@ -259,10 +281,17 @@ def create_server(
     )
     policy_cfg = os.environ.get("CSR_POLICY_CONFIG") or DEFAULT_POLICY_CFG
     quota_cfg = os.environ.get("CSR_QUOTA_CONFIG") or DEFAULT_QUOTA_CFG
+    enable_stage_cache = os.environ.get("CSR_ENABLE_STAGE_CACHE", "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     engine = CeramicStudioRankEngine(
         db_path=resolved_db,
         policy_config_path=policy_cfg,
         quota_config_path=quota_cfg,
+        enable_stage_cache=enable_stage_cache,
     )
     handler_cls = create_request_handler(engine)
     httpd = ThreadingHTTPServer((host, port), handler_cls)
