@@ -1,0 +1,26 @@
+{
+  "default_target_slots": 6,
+  "max_target_slots": 20,
+  "craft_shares": {
+    "wheel_throwing": "0.30",
+    "wood_firing": "0.25",
+    "celadon_glaze": "0.25",
+    "hand_building": "0.20"
+  },
+  "skill_tier_craft_affinities": {
+    "novice": ["hand_building", "wheel_throwing"],
+    "apprentice": ["wheel_throwing", "celadon_glaze", "hand_building"],
+    "artisan": ["wood_firing", "celadon_glaze", "wheel_throwing"]
+  },
+  "glaze_families": [
+    "longquan_celadon",
+    "ash_natural_glaze",
+    "tenmoku_iron",
+    "underglaze_cobalt",
+    "raw_stoneware"
+  ],
+  "fee_guard": {
+    "min_bench_fee_cny": "30.00",
+    "max_bench_fee_cny": "2800.00"
+  }
+}

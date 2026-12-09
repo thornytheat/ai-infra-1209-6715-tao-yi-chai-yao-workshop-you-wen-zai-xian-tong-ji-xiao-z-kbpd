@@ -1,0 +1,17 @@
+services:
+  ceramic-studio-rank:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      CSR_HOST: "0.0.0.0"
+      CSR_PORT: "8000"
+      CSR_DB_PATH: "/app/data/ceramic_studio_rank.sqlite3"
+    ports:
+      - "${CSR_PORT:-19215}:8000"
+    volumes:
+      - csr_rank_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  csr_rank_data:

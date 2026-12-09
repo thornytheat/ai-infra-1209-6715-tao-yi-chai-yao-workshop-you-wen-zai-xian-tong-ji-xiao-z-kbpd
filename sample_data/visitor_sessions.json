@@ -1,0 +1,22 @@
+[
+  {
+    "session_id": "SES-20261206-A",
+    "visitor_id": "VIS-8841",
+    "preferred_crafts": ["wood_firing", "celadon_glaze", "wheel_throwing"],
+    "skill_tier": "apprentice",
+    "session_start_utc": "2026-12-06T08:15:00Z",
+    "session_end_utc": "2026-12-06T12:15:00Z",
+    "max_bench_fee_cny": "500.00",
+    "target_slots": 6
+  },
+  {
+    "session_id": "SES-20261206-B",
+    "visitor_id": "VIS-9012",
+    "preferred_crafts": ["wheel_throwing", "hand_building"],
+    "skill_tier": "novice",
+    "session_start_utc": "2026-12-06T16:30:00+08:00",
+    "session_end_utc": "2026-12-06T20:30:00+08:00",
+    "max_bench_fee_cny": "360.00",
+    "target_slots": 5
+  }
+]

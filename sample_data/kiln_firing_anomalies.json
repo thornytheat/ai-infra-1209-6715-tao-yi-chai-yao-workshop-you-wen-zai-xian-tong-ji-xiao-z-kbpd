@@ -1,0 +1,99 @@
+{
+  "session": {
+    "session_id": "SES-DEGRADED-009",
+    "visitor_id": "VIS-0099",
+    "preferred_crafts": ["wood_firing", "celadon_glaze"],
+    "skill_tier": "apprentice",
+    "session_start_utc": "2026-12-06T12:00:00Z",
+    "session_end_utc": "2026-12-06T15:00:00Z",
+    "max_bench_fee_cny": "480.00",
+    "target_slots": 5
+  },
+  "studios": [
+    {
+      "studio_id": "STD-EDGE-EXACT-END",
+      "studio_name": "晨光柴窑旧档口",
+      "primary_craft": "wood_firing",
+      "glaze_family": "ash_natural_glaze",
+      "skill_tiers": ["apprentice"],
+      "bench_fee_cny": "340.00",
+      "firing_yield_rate": 0.85,
+      "kiln_temp_stability": 0.90,
+      "studio_rating": 4.80,
+      "unseal_start_utc": "2026-12-06T08:00:00Z",
+      "unseal_end_utc": "2026-12-06T12:00:00Z",
+      "available_benches": 2
+    },
+    {
+      "studio_id": "STD-EDGE-EXACT-START",
+      "studio_name": "午时龙窑开窑坊",
+      "primary_craft": "wood_firing",
+      "glaze_family": "tenmoku_iron",
+      "skill_tiers": ["apprentice"],
+      "bench_fee_cny": "390.00",
+      "firing_yield_rate": 0.85,
+      "kiln_temp_stability": 0.90,
+      "studio_rating": 4.80,
+      "unseal_start_utc": "2026-12-06T12:00:00Z",
+      "unseal_end_utc": "2026-12-06T16:00:00Z",
+      "available_benches": 3
+    },
+    {
+      "studio_id": "STD-OOD-PLASTIC",
+      "studio_name": "商圈注塑摆件快闪摊",
+      "primary_craft": "hand_building",
+      "glaze_family": "raw_stoneware",
+      "skill_tiers": ["novice", "apprentice"],
+      "bench_fee_cny": "150.00",
+      "firing_yield_rate": 0.02,
+      "kiln_temp_stability": 0.05,
+      "studio_rating": 1.10,
+      "unseal_start_utc": "2026-12-06T12:00:00Z",
+      "unseal_end_utc": "2026-12-06T18:00:00Z",
+      "available_benches": 10,
+      "ood_signal_override": -420.0
+    },
+    {
+      "studio_id": "STD-HIGH-LOGIT",
+      "studio_name": "官窑复刻古法传习馆",
+      "primary_craft": "celadon_glaze",
+      "glaze_family": "longquan_celadon",
+      "skill_tiers": ["apprentice", "artisan"],
+      "bench_fee_cny": "420.00",
+      "firing_yield_rate": 0.85,
+      "kiln_temp_stability": 0.90,
+      "studio_rating": 4.80,
+      "unseal_start_utc": "2026-12-06T12:30:00Z",
+      "unseal_end_utc": "2026-12-06T14:30:00Z",
+      "available_benches": 4
+    },
+    {
+      "studio_id": "STD-WHEEL-OK",
+      "studio_name": "溪畔拉坯素胎工坊",
+      "primary_craft": "wheel_throwing",
+      "glaze_family": "underglaze_cobalt",
+      "skill_tiers": ["novice", "apprentice"],
+      "bench_fee_cny": "280.00",
+      "firing_yield_rate": 0.85,
+      "kiln_temp_stability": 0.90,
+      "studio_rating": 4.80,
+      "unseal_start_utc": "2026-12-06T12:15:00Z",
+      "unseal_end_utc": "2026-12-06T16:30:00Z",
+      "available_benches": 5
+    },
+    {
+      "studio_id": "STD-OVER-BUDGET",
+      "studio_name": "大师私窑高定专席",
+      "primary_craft": "celadon_glaze",
+      "glaze_family": "longquan_celadon",
+      "skill_tiers": ["artisan"],
+      "bench_fee_cny": "1680.00",
+      "firing_yield_rate": 0.96,
+      "kiln_temp_stability": 0.98,
+      "studio_rating": 4.99,
+      "unseal_start_utc": "2026-12-06T12:00:00Z",
+      "unseal_end_utc": "2026-12-06T15:00:00Z",
+      "available_benches": 1
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "policy_id": "csr-kiln-v1",
+  "version": 1,
+  "operator": "jingdezhen-kiln-ops",
+  "weights": {
+    "yield_rate": 1.35,
+    "temp_stability": 1.15,
+    "studio_rating": 0.95,
+    "craft_match_bonus": 0.85,
+    "skill_alignment_bonus": 0.45
+  },
+  "calibration": {
+    "temperature": 1.25,
+    "ood_energy_threshold": -0.65,
+    "max_abs_feature_z": 4.2,
+    "variance_eps": 1e-6,
+    "logit_clip": 500.0
+  },
+  "firing_window": {
+    "urgency_half_life_hours": 12.0,
+    "imminent_boost_weight": 0.38,
+    "preheat_horizon_hours": 72.0,
+    "grace_cooling_minutes": 0
+  },
+  "diversity": {
+    "sliding_window_size": 2,
+    "same_craft_penalty": 0.28,
+    "same_glaze_penalty": 0.16,
+    "enforce_hard_no_adjacent_same_craft": true
+  }
+}
